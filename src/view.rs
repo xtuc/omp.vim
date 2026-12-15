@@ -39,6 +39,7 @@ pub struct View {
     table_ns: usize,
     tables: Vec<TableBlock>,
     pending: Option<Stream>,
+    reason_mark_end: Option<usize>,
     pub answer_row: Option<usize>,
     pub reason_row: Option<usize>,
 }
@@ -50,7 +51,7 @@ impl View {
         let table_ns = number(&nvim.call("nvim_create_namespace", vec![Value::from("omp_tables")]).await?)?;
         Ok(Self { nvim, transcript: None, prompt: None, transcript_win: None, prompt_win: None,
             highlight_ns, reason_ns, table_ns, tables: Vec::new(), pending: None,
-            answer_row: None, reason_row: None })
+            reason_mark_end: None, answer_row: None, reason_row: None })
     }
 
     async fn buffer_valid(&self, buf: &Value) -> Result<bool> {
@@ -117,7 +118,7 @@ impl View {
                 let buf = self.nvim.call("nvim_create_buf", vec![Value::from(false), Value::from(true)]).await?;
                 self.buf_option(&buf, "bufhidden", Value::from("hide")).await?;
                 self.buf_option(&buf, "filetype", Value::from("omp")).await?;
-                self.buf_option(&buf, "syntax", Value::from("markdown")).await?;
+                self.buf_option(&buf, "syntax", Value::from("omp")).await?;
                 self.nvim.call("nvim_buf_set_var", vec![buf.clone(), Value::from("airline_disable_statusline"), Value::from(1)]).await?;
                 self.nvim.call("nvim_buf_set_lines", vec![buf.clone(), Value::from(0), Value::from(-1), Value::from(false), array([Value::from("Agent starting...")])]).await?;
                 self.buf_option(&buf, "modifiable", Value::from(false)).await?;
@@ -134,7 +135,7 @@ impl View {
                 let buf = self.nvim.call("nvim_create_buf", vec![Value::from(false), Value::from(true)]).await?;
                 self.buf_option(&buf, "bufhidden", Value::from("hide")).await?;
                 self.buf_option(&buf, "filetype", Value::from("omp")).await?;
-                self.buf_option(&buf, "syntax", Value::from("markdown")).await?;
+                self.buf_option(&buf, "syntax", Value::from("omp")).await?;
                 self.nvim.call("nvim_buf_set_var", vec![buf.clone(), Value::from("airline_disable_statusline"), Value::from(1)]).await?;
                 self.key(&buf, "n", "<CR>", "submit").await?;
                 self.key(&buf, "n", "<C-c>", "abort").await?;
@@ -205,6 +206,14 @@ impl View {
         result?;
         Ok(())
     }
+    async fn insert_text(&self, buf: &Value, row: usize, col: usize, text: &str) -> Result<()> {
+        self.buf_option(buf, "modifiable", Value::from(true)).await?;
+        let result = self.nvim.call("nvim_buf_set_text", vec![buf.clone(), Value::from(row), Value::from(col),
+            Value::from(row), Value::from(col), array(text.split('\n').map(Value::from))]).await;
+        self.buf_option(buf, "modifiable", Value::from(false)).await?;
+        result?;
+        Ok(())
+    }
     async fn should_follow(&self) -> Result<bool> {
         if !self.window_displays(&self.transcript_win, &self.transcript).await? { return Ok(false) }
         if self.current_window().await? == *self.prompt_win.as_ref().ok_or_else(|| anyhow!("prompt window missing"))? {
@@ -261,6 +270,7 @@ impl View {
         for ns in [self.highlight_ns, self.reason_ns, self.table_ns] {
             self.nvim.call("nvim_buf_clear_namespace", vec![buf.clone(), Value::from(ns), Value::from(0), Value::from(-1)]).await?;
         }
+        self.reason_mark_end = None;
         self.tables.clear();
         for (index, line) in lines.iter().enumerate() {
             if let Some(group) = line.hl.filter(|_| !line.text.is_empty()) {
@@ -310,22 +320,19 @@ impl View {
         let Some(buf) = self.transcript.as_ref() else { return Ok(()) };
         let row = stream.row;
         let old = self.lines(buf, row as i64, row as i64 + 1).await?.into_iter().next().ok_or_else(|| anyhow!("stream row missing"))?;
-        let mut fragments = stream.text.split('\n');
-        let mut first = old;
-        first.push_str(fragments.next().ok_or_else(|| anyhow!("stream has no first fragment"))?);
-        let mut parts = vec![first];
-        parts.extend(fragments.map(str::to_owned));
         let follow = self.should_follow().await?;
-        self.set_lines(buf, row as i64, row as i64 + 1, &parts).await?;
-        if stream.reason {
-            self.nvim.call("nvim_buf_clear_namespace", vec![buf.clone(), Value::from(self.reason_ns), Value::from(row), Value::from(row + parts.len())]).await?;
-            for (index, part) in parts.iter().enumerate() {
-                self.nvim.call("nvim_buf_set_extmark", vec![buf.clone(), Value::from(self.reason_ns), Value::from(row + index), Value::from(0),
-                    map(vec![("end_col", Value::from(part.len())), ("hl_group", Value::from("Comment")), ("priority", Value::from(150))])]).await?;
-            }
+        if stream.reason && self.reason_mark_end != Some(row) {
+            self.nvim.call("nvim_buf_set_extmark", vec![buf.clone(), Value::from(self.reason_ns), Value::from(row), Value::from(0),
+                map(vec![("end_col", Value::from(old.len())), ("hl_group", Value::from("Comment")),
+                    ("priority", Value::from(150)), ("right_gravity", Value::from(false)),
+                    ("end_right_gravity", Value::from(true))])]).await?;
         }
-        if stream.reason { self.reason_row = Some(row + parts.len() - 1) }
-        else { self.answer_row = Some(row + parts.len() - 1) }
+        self.insert_text(buf, row, old.len(), &stream.text).await?;
+        let end = row + stream.text.bytes().filter(|&byte| byte == b'\n').count();
+        if stream.reason {
+            self.reason_mark_end = Some(end);
+            self.reason_row = Some(end);
+        } else { self.answer_row = Some(end) }
         if follow { self.scroll_to_end().await? }
         Ok(())
     }
