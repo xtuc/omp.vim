@@ -11,7 +11,13 @@ Put in your `~/.vimrc`:
 ```vim
 Plug 'xtuc/omp.vim'
 " ...
-nnoremap <silent> <leader>o :lua require('omp').open()<CR>
+nnoremap <silent> <leader>o :OmpOpen<CR>
+```
+
+After `:PlugInstall`, build the Rust host from the plugin directory:
+
+```sh
+cargo build --release
 ```
 
 ## Key bindings
@@ -79,6 +85,6 @@ Approvals live alongside project session history in `~/.omp/agent/sessions/<proj
 
 ## Requirements
 
-- Neovim, Bun, and oh-my-pi (`omp`). The RPC launcher expects `~/.bun/bin/bun` and `~/.bun/bin/omp` even if Neovim's `PATH` differs.
+- Neovim, Rust/Cargo, Bun, and oh-my-pi (`omp`). The RPC launcher expects `~/.bun/bin/bun` and `~/.bun/bin/omp` even if Neovim's `PATH` differs.
 - `difft` is optional; without it, edit results use unified diffs.
 - Linux desktop alerts need `notify-send`, `gdbus`, and a notification service (all optional).

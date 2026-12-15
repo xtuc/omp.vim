@@ -15,14 +15,14 @@ call add(g:ctrlp_ext_vars, {
 let s:id = g:ctrlp_builtins + len(g:ctrlp_ext_vars)
 
 function! ctrlp#omp_history#init()
-  return v:lua.require('omp.history').items()
+  return omp#history_items()
 endfunction
 
 function! ctrlp#omp_history#accept(mode, line)
   let index = str2nr(matchstr(a:line, '^\d\+'))
   if index == 0 | return | endif
   call ctrlp#exit()
-  call v:lua.require('omp.history').select(index)
+  call omp#history_select(index)
 endfunction
 
 function! ctrlp#omp_history#id()
