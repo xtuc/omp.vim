@@ -1,5 +1,8 @@
+mod protocol;
+
+use protocol::{decode, encode};
+use super::{BackendEvent, Command as BackendCommand};
 use anyhow::{Context, Result, anyhow};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
@@ -7,14 +10,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
-
-#[derive(Debug)]
-pub enum BackendEvent {
-    Frame(Value),
-    Stderr(String),
-    Exited(i32),
-    Failed(String),
-}
 
 pub struct Backend {
     stdin: Option<ChildStdin>,
@@ -58,9 +53,10 @@ impl Backend {
         })
     }
 
-    pub async fn send(&mut self, frame: &Value) -> Result<()> {
+    pub async fn send(&mut self, command: BackendCommand) -> Result<()> {
         let stdin = self.stdin.as_mut().context("Agent process is stopped")?;
-        let mut bytes = serde_json::to_vec(frame).context("encode Agent JSON frame")?;
+        let frame = encode(command).context("encode Agent command")?;
+        let mut bytes = serde_json::to_vec(&frame).context("encode Agent JSON frame")?;
         bytes.push(b'\n');
         stdin.write_all(&bytes).await.context("write Agent JSON frame")
     }
@@ -95,6 +91,7 @@ impl Backend {
         Ok(())
     }
 }
+
 
 impl Drop for Backend {
     fn drop(&mut self) {
@@ -231,7 +228,11 @@ async fn read_stdout(stdout: ChildStdout, events: mpsc::Sender<BackendEvent>) ->
             continue;
         }
         match serde_json::from_slice(frame) {
-            Ok(value) => publish(&events, BackendEvent::Frame(value)).await,
+            Ok(value) => match decode(value) {
+                Ok(Some(event)) => publish(&events, event).await,
+                Ok(None) => {},
+                Err(error) => publish(&events, BackendEvent::Stderr(format!("Agent protocol error: {error}"))).await,
+            },
             Err(error) => publish(&events, BackendEvent::Stderr(format!("Agent protocol error: {error}"))).await,
         }
     }

@@ -88,3 +88,9 @@ Approvals live alongside project session history in `~/.omp/agent/sessions/<proj
 - Neovim, Rust/Cargo, Bun, and oh-my-pi (`omp`). The RPC launcher expects `~/.bun/bin/bun` and `~/.bun/bin/omp` even if Neovim's `PATH` differs.
 - `difft` is optional; without it, edit results use unified diffs.
 - Linux desktop alerts need `notify-send`, `gdbus`, and a notification service (all optional).
+
+## Backend interface
+
+`src/backends/mod.rs` defines commands, responses, events, session metadata, and the backend lifecycle used by `src/app.rs`. The OMP adapter lives in `src/backends/omp/mod.rs`; `src/backends/omp/protocol.rs` handles OMP JSON RPC encoding and decoding. App code does not parse OMP frames.
+
+Adding another backend requires a process/session adapter, command and event mapping to the shared types, and backend selection in `Backend::project` and `Backend::start`. Status data must supply `model`, `contextUsage`, and `thinkingLevel`; UI requests must use the dialog schema. Rich history and tool results remain JSON for the existing renderers. Only OMP is supported today.

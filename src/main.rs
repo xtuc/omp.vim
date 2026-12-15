@@ -1,6 +1,6 @@
 mod approvals;
 mod app;
-mod backend;
+mod backends;
 mod dialog;
 mod history;
 mod nvim;

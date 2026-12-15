@@ -1,4 +1,5 @@
 use crate::approvals;
+use crate::backends::UiReply;
 use crate::view::{View, map};
 use anyhow::{Context, Result, anyhow};
 use rmpv::Value as RpcValue;
@@ -86,12 +87,9 @@ fn tool_choice(request: &Value) -> bool {
         Some([approve, deny]) if approve.as_str() == Some("Approve") && deny.as_str() == Some("Deny"))
 }
 
-fn response(request: &Value, result: Value) -> Result<Value> {
-    let mut answer = json!({ "type": "extension_ui_response", "id": request_id(request)? });
-    let Value::Object(fields) = result else { return Err(anyhow!("dialog response is not an object")) };
-    let answer_fields = answer.as_object_mut().ok_or_else(|| anyhow!("dialog response is not an object"))?;
-    answer_fields.extend(fields);
-    Ok(answer)
+fn response(request: &Value, result: Value) -> Result<UiReply> {
+    if !result.is_object() { return Err(anyhow!("dialog response is not an object")) }
+    Ok(UiReply { id: request_id(request)?, result })
 }
 
 async fn window_option(view: &View, win: &RpcValue, name: &str) -> Result<RpcValue> {
@@ -296,7 +294,7 @@ impl Dialogs {
         Ok(())
     }
 
-    async fn reply(&mut self, token: u64, result: Value, view: &mut View, session_dir: &Path) -> Result<Vec<Value>> {
+    async fn reply(&mut self, token: u64, result: Value, view: &mut View, session_dir: &Path) -> Result<Vec<UiReply>> {
         let Some(pending) = self.pending.get(&token) else { return Ok(Vec::new()) };
         if result.get("value").and_then(Value::as_str) == Some("Approve") && approvals::eligible(&pending.request) {
             if let Err(error) = approvals::remember(session_dir, &pending.request) {
@@ -474,7 +472,7 @@ impl Dialogs {
         Ok(buf)
     }
 
-    pub async fn handle(&mut self, request: &Value, view: &mut View, session_dir: &Path) -> Result<Vec<Value>> {
+    pub async fn handle(&mut self, request: &Value, view: &mut View, session_dir: &Path) -> Result<Vec<UiReply>> {
         let method = field(request, "method")?;
         match method {
             "cancel" => {
@@ -573,7 +571,7 @@ impl Dialogs {
         Ok(Vec::new())
     }
 
-    pub async fn event(&mut self, action: &str, view: &mut View, session_dir: &Path) -> Result<Vec<Value>> {
+    pub async fn event(&mut self, action: &str, view: &mut View, session_dir: &Path) -> Result<Vec<UiReply>> {
         let Some((name, raw_token)) = action.strip_prefix("dialog-").and_then(|event| event.rsplit_once('-')) else {
             return Err(anyhow!("unrecognized dialog event: {action}"));
         };
